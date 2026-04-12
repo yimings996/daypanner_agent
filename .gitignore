@@ -1,0 +1,18 @@
+# python
+__pycache__/
+*.pyc
+*.pyo
+.env
+*.db
+.venv/
+venv/
+
+# frontend
+frontend/node_modules/
+frontend/dist/
+
+# eval output
+eval/results/*.json
+
+# misc
+.DS_Store

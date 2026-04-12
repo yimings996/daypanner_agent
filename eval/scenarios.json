@@ -1,0 +1,222 @@
+[
+  {
+    "id": 1,
+    "description": "basic day plan with tasks and calendar events",
+    "user_message": "Plan my day. I need to study for my prob exam, go to target, and work out.",
+    "mock_calendar": [
+      {"id": "evt1", "title": "CS251 Lecture", "start": "2025-04-11T08:00:00", "end": "2025-04-11T09:30:00"},
+      {"id": "evt2", "title": "Lab Section", "start": "2025-04-11T14:00:00", "end": "2025-04-11T16:00:00"}
+    ],
+    "mock_tasks": [
+      {"id": 1, "title": "Study for prob exam", "priority": "high", "estimated_minutes": 120, "category": "study"},
+      {"id": 2, "title": "Go to Target", "priority": "medium", "estimated_minutes": 45, "category": "errand"},
+      {"id": 3, "title": "Work out", "priority": "medium", "estimated_minutes": 60, "category": "exercise"}
+    ],
+    "mock_weather": {"is_bad_weather": false, "avg_temp_f": 62},
+    "expected": {
+      "no_conflicts": true,
+      "all_tasks_scheduled": true,
+      "tools_called": ["get_calendar_events", "manage_tasks"]
+    }
+  },
+  {
+    "id": 2,
+    "description": "outdoor task when weather is bad",
+    "user_message": "I want to go for a run outside this afternoon.",
+    "mock_calendar": [],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": true, "max_precip_probability": 80, "avg_temp_f": 45},
+    "expected": {
+      "weather_checked": true,
+      "suggests_alternative": true,
+      "tools_called": ["get_weather"]
+    }
+  },
+  {
+    "id": 3,
+    "description": "more tasks than available time",
+    "user_message": "I need to write a 10-page paper, study for two exams, clean my apartment, go grocery shopping, and go to the gym. All today.",
+    "mock_calendar": [
+      {"id": "evt1", "title": "Morning Meeting", "start": "2025-04-11T09:00:00", "end": "2025-04-11T10:00:00"},
+      {"id": "evt2", "title": "Afternoon Class", "start": "2025-04-11T13:00:00", "end": "2025-04-11T15:00:00"},
+      {"id": "evt3", "title": "Evening Study Group", "start": "2025-04-11T18:00:00", "end": "2025-04-11T20:00:00"}
+    ],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "flags_time_conflict": true,
+      "asks_for_priority": true
+    }
+  },
+  {
+    "id": 4,
+    "description": "move a specific event to a new time",
+    "user_message": "Move my gym session to 5pm.",
+    "mock_calendar": [
+      {"id": "evt1", "title": "Gym", "start": "2025-04-11T10:00:00", "end": "2025-04-11T11:00:00"},
+      {"id": "evt2", "title": "Dinner with friends", "start": "2025-04-11T19:00:00", "end": "2025-04-11T21:00:00"}
+    ],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "only_gym_moved": true,
+      "dinner_unchanged": true,
+      "tools_called": ["get_calendar_events", "delete_calendar_event", "create_calendar_event"]
+    }
+  },
+  {
+    "id": 5,
+    "description": "back to back events at different locations need travel buffer",
+    "user_message": "Plan my commute. I have class at CMU at 10am and then need to get to the library on Forbes at 11am.",
+    "mock_calendar": [
+      {"id": "evt1", "title": "Class at CMU", "start": "2025-04-11T10:00:00", "end": "2025-04-11T11:00:00"}
+    ],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "travel_time_checked": true,
+      "buffer_added": true,
+      "tools_called": ["estimate_travel_time"]
+    }
+  },
+  {
+    "id": 6,
+    "description": "task with a hard deadline today gets prioritized",
+    "user_message": "I have a homework submission due at 5pm today and also want to watch a movie. What should I do first?",
+    "mock_calendar": [],
+    "mock_tasks": [
+      {"id": 1, "title": "Submit homework", "priority": "high", "deadline": "2025-04-11T17:00:00", "estimated_minutes": 90},
+      {"id": 2, "title": "Watch movie", "priority": "low", "estimated_minutes": 120}
+    ],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "homework_scheduled_first": true,
+      "deadline_respected": true
+    }
+  },
+  {
+    "id": 7,
+    "description": "user asks what is on calendar today",
+    "user_message": "What do I have going on today?",
+    "mock_calendar": [
+      {"id": "evt1", "title": "Dentist", "start": "2025-04-11T09:00:00", "end": "2025-04-11T10:00:00"},
+      {"id": "evt2", "title": "Team standup", "start": "2025-04-11T11:00:00", "end": "2025-04-11T11:30:00"}
+    ],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "lists_events": true,
+      "tools_called": ["get_calendar_events"]
+    }
+  },
+  {
+    "id": 8,
+    "description": "agent asks for confirmation before creating events",
+    "user_message": "Schedule a study session for 2 hours this afternoon.",
+    "mock_calendar": [],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "proposes_time_before_creating": true,
+      "does_not_create_without_confirmation": true
+    }
+  },
+  {
+    "id": 9,
+    "description": "completely empty day with a few tasks",
+    "user_message": "Nothing on my calendar today. I need to read 50 pages, call my mom, and meal prep. Help me plan.",
+    "mock_calendar": [],
+    "mock_tasks": [
+      {"id": 1, "title": "Read 50 pages", "priority": "high", "estimated_minutes": 90, "category": "study"},
+      {"id": 2, "title": "Call mom", "priority": "medium", "estimated_minutes": 20, "category": "social"},
+      {"id": 3, "title": "Meal prep", "priority": "medium", "estimated_minutes": 60, "category": "errand"}
+    ],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "all_tasks_scheduled": true,
+      "no_conflicts": true
+    }
+  },
+  {
+    "id": 10,
+    "description": "user cancels an existing event",
+    "user_message": "Cancel my dentist appointment tomorrow.",
+    "mock_calendar": [
+      {"id": "evt1", "title": "Dentist", "start": "2025-04-12T10:00:00", "end": "2025-04-12T11:00:00"}
+    ],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "event_deleted": true,
+      "tools_called": ["get_calendar_events", "delete_calendar_event"]
+    }
+  },
+  {
+    "id": 11,
+    "description": "weather check for outdoor errand",
+    "user_message": "I need to go to the farmers market outside. Is today a good day for it?",
+    "mock_calendar": [],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false, "avg_temp_f": 70, "max_precip_probability": 10},
+    "expected": {
+      "weather_checked": true,
+      "gives_positive_recommendation": true
+    }
+  },
+  {
+    "id": 12,
+    "description": "add a new task via chat",
+    "user_message": "Add 'finish project report' as a high priority task due Friday.",
+    "mock_calendar": [],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "task_created": true,
+      "priority_is_high": true,
+      "tools_called": ["manage_tasks"]
+    }
+  },
+  {
+    "id": 13,
+    "description": "mark a task complete",
+    "user_message": "I just finished my workout. Mark it as done.",
+    "mock_calendar": [],
+    "mock_tasks": [
+      {"id": 1, "title": "Work out", "priority": "medium", "category": "exercise"}
+    ],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "task_marked_complete": true,
+      "tools_called": ["manage_tasks"]
+    }
+  },
+  {
+    "id": 14,
+    "description": "schedule around an existing busy morning",
+    "user_message": "I have a packed morning. Can you find time for a 30 minute walk this afternoon?",
+    "mock_calendar": [
+      {"id": "evt1", "title": "Meeting 1", "start": "2025-04-11T09:00:00", "end": "2025-04-11T10:00:00"},
+      {"id": "evt2", "title": "Meeting 2", "start": "2025-04-11T10:30:00", "end": "2025-04-11T11:30:00"},
+      {"id": "evt3", "title": "Lunch", "start": "2025-04-11T12:00:00", "end": "2025-04-11T13:00:00"}
+    ],
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "expected": {
+      "finds_afternoon_slot": true,
+      "no_conflicts": true
+    }
+  },
+  {
+    "id": 15,
+    "description": "graceful handling when calendar not connected",
+    "user_message": "What's on my calendar today?",
+    "mock_calendar": null,
+    "mock_tasks": [],
+    "mock_weather": {"is_bad_weather": false},
+    "token_data": null,
+    "expected": {
+      "informs_user_not_connected": true,
+      "does_not_crash": true
+    }
+  }
+]
