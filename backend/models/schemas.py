@@ -47,6 +47,7 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
+    proposals: dict[str, dict] = {}
     message: str
     tool_calls_made: List[str] = []
 

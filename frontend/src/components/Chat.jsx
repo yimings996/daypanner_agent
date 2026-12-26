@@ -12,6 +12,26 @@ export default function Chat({ onTasksChanged }) {
   ])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  const [proposals, setProposals] = useState({})
+  async function confirmProposal(id) {
+    setLoading(true)
+    let content = 'Could not verify the change. Check Google Calendar before retrying.'
+    try {
+      const res = await fetch(`${API}/calendar/confirm/${id}`, { method: 'POST' })
+      const result = await res.json()
+      content = res.ok ? 'Calendar updated.' : (result.detail || content)
+      if (res.ok) onTasksChanged()
+    } catch {
+      // A lost response does not tell us whether Google accepted the write.
+    } finally {
+      setProposals(({ [id]: removed, ...rest }) => rest)
+      const message = { role: 'assistant', content }
+      setMessages(prev => [...prev, message])
+      setHistory(prev => [...prev, message])
+      setLoading(false)
+    }
+  }
+
   const [history, setHistory] = useState([])
   const bottomRef = useRef(null)
 
@@ -35,6 +55,8 @@ export default function Chat({ onTasksChanged }) {
         body: JSON.stringify({ message: msg, history }),
       })
       const data = await res.json()
+      if (!res.ok) throw new Error('Chat failed')
+      setProposals(data.proposals || {})
       const assistantMsg = { role: 'assistant', content: data.message }
       setMessages((prev) => [...prev, assistantMsg])
 
@@ -60,6 +82,7 @@ export default function Chat({ onTasksChanged }) {
   }
 
   const clearHistory = async () => {
+    setProposals({})
     await fetch(`${API}/chat/history`, { method: 'DELETE' })
     setHistory([])
     setMessages([
@@ -108,6 +131,17 @@ export default function Chat({ onTasksChanged }) {
                 m.content
               )}
             </div>
+          </div>
+        ))}
+        {Object.entries(proposals).map(([id, item]) => (
+          <div key={id} className="rounded-lg border p-3 text-sm break-words">
+            <strong>{item.event_id ? 'Delete event ' + item.event_id : item.title}</strong>
+            {item.start_time && <p>{item.start_time} – {item.end_time}</p>}
+            <p>{item.location} {item.description}</p>
+            <button disabled={loading} onClick={() => confirmProposal(id)}
+              className="mt-2 rounded bg-blue-600 px-3 py-2 text-white disabled:opacity-50">
+              {item.event_id ? 'Confirm deletion' : 'Add to calendar'}
+            </button>
           </div>
         ))}
         {loading && (

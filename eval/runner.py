@@ -23,7 +23,7 @@ def build_mock_tools(scenario: dict):
     """returns a dict of mock callables based on the scenario's mock data."""
 
     async def mock_get_calendar_events(**kwargs):
-        if scenario.get("token_data") is None:
+        if kwargs.get("token_data") is None:
             return {"error": "Not authenticated with Google Calendar. Please connect your calendar first."}
         return {"events": scenario.get("mock_calendar", []), "count": len(scenario.get("mock_calendar", []))}
 
@@ -72,8 +72,6 @@ async def run_scenario(scenario: dict) -> dict:
         patch("backend.agent.orchestrator.get_calendar_events", mocks["get_calendar_events"]),
         patch("backend.agent.orchestrator.get_weather", mocks["get_weather"]),
         patch("backend.agent.orchestrator.manage_tasks", mocks["manage_tasks"]),
-        patch("backend.agent.orchestrator.create_calendar_event", mocks["create_calendar_event"]),
-        patch("backend.agent.orchestrator.delete_calendar_event", mocks["delete_calendar_event"]),
         patch("backend.agent.orchestrator.estimate_travel_time", mocks["estimate_travel_time"]),
     ):
         result = await run_agent(
@@ -161,6 +159,7 @@ async def main():
     #save results
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     output_path = f"eval/results/run_{timestamp}.json"
+    os.makedirs("eval/results", exist_ok=True)
     with open(output_path, "w") as f:
         json.dump(results, f, indent=2)
 

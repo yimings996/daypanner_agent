@@ -1,0 +1,87 @@
+name: Test and deploy
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+      - run: python -m pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost/postgres
+      - run: python -m eval.constraints
+      - name: Smoke test the production image
+        run: |
+          docker build -t planner .
+          docker run -d --name planner -p 127.0.0.1:8000:8000 planner
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors http://localhost:8000/healthz || (docker logs planner && exit 1)
+          curl -fsS http://localhost:8000/ | grep 'id="root"'
+          curl -fsS http://localhost:8000/api/tasks
+
+      - name: Verify isolated EC2 demo
+        run: |
+          bash -n deploy/update.sh
+          touch .env
+          RELEASE=test POSTGRES_PASSWORD=test docker compose -f compose.yaml -f deploy/compose.ec2.yaml config -q
+          docker build --build-arg UI_MODE=showcase -t showcase .
+          docker run -d --read-only --cap-drop ALL -p 127.0.0.1:8081:8000 showcase uvicorn backend.showcase:serve --factory --host 0.0.0.0
+          curl -fsS --retry 10 --retry-delay 2 --retry-all-errors http://localhost:8081/healthz
+          curl -fsS -H 'Content-Type: application/json' -d '{"preview":"study"}' http://localhost:8081/api/demo | grep -q 'calendar conflict'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8081/api/tasks)" = 404
+
+  deploy:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CLUSTER: ${{ vars.ECS_CLUSTER }}
+      SERVICE: ${{ vars.ECS_SERVICE }}
+      REPO: ${{ vars.ECR_REPOSITORY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: login
+      - name: Publish and update the planner container
+        env:
+          REGISTRY: ${{ steps.login.outputs.registry }}
+        run: |
+          image="$REGISTRY/$REPO:$GITHUB_SHA"
+          docker build -t "$image" .
+          docker push "$image"
+          task=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" --query 'services[0].taskDefinition' --output text)
+          aws ecs describe-task-definition --task-definition "$task" --query taskDefinition > task.json
+      - uses: aws-actions/amazon-ecs-render-task-definition@v1
+        id: task
+        with:
+          task-definition: task.json
+          container-name: planner
+          image: ${{ steps.login.outputs.registry }}/${{ env.REPO }}:${{ github.sha }}
+      - uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.task.outputs.task-definition }}
+          service: ${{ env.SERVICE }}
+          cluster: ${{ env.CLUSTER }}
+          wait-for-service-stability: true

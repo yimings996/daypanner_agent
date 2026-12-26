@@ -1,6 +1,14 @@
-import json
+from backend.demo import router as demo_router
+from backend.config import OPENAI_API_KEY
+import asyncio
+import secrets
+from datetime import datetime, timedelta
+from backend.agent.scheduling import Candidate, ZONE, instant
+from backend.agent.proposals import check
+from backend.agent.tools.calendar import create_calendar_event, delete_calendar_event
+from backend.config import FRONTEND_URL
 from contextlib import asynccontextmanager
-from typing import Optional
+
 
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,11 +25,19 @@ from backend.config import (
 )
 from backend.db.database import get_db, init_db
 from backend.db.models import Task, UserPreference
-from backend.models.schemas import TaskCreate, TaskUpdate, TaskOut, ChatRequest, ChatResponse, PreferenceSet
+from backend.models.schemas import (
+    TaskCreate,
+    TaskUpdate,
+    TaskOut,
+    ChatRequest,
+    ChatResponse,
+    PreferenceSet,
+)
 from backend.agent.orchestrator import run_agent
 from backend.agent.tools.calendar import get_calendar_events
 
-#swap for redis in production
+flows = {}
+write_lock = asyncio.Lock()
 sessions: dict[str, dict] = {}
 
 
@@ -32,6 +48,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="AI Planner Agent", lifespan=lifespan)
+app.include_router(demo_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -45,7 +62,10 @@ app.add_middleware(
 @app.get("/auth/login")
 async def auth_login():
     if not GOOGLE_CLIENT_ID:
-        raise HTTPException(400, "Google OAuth not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.")
+        raise HTTPException(
+            400,
+            "Google OAuth not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
+        )
 
     flow = google_flow.Flow.from_client_config(
         {
@@ -60,80 +80,115 @@ async def auth_login():
         scopes=GOOGLE_SCOPES,
     )
     flow.redirect_uri = GOOGLE_REDIRECT_URI
-    auth_url, state = flow.authorization_url(access_type="offline", include_granted_scopes="true")
-    sessions["oauth_state"] = state
-    return RedirectResponse(auth_url)
+    auth_url, state = flow.authorization_url(
+        access_type="offline", include_granted_scopes="true"
+    )
+    flows[state] = flow
+    response = RedirectResponse(auth_url)
+    response.set_cookie(
+        "oauth_state",
+        state,
+        httponly=True,
+        max_age=600,
+        secure=FRONTEND_URL.startswith("https"),
+    )
+    return response
 
 
 @app.get("/auth/callback")
-async def auth_callback(code: str, state: str):
-    flow = google_flow.Flow.from_client_config(
-        {
-            "web": {
-                "client_id": GOOGLE_CLIENT_ID,
-                "client_secret": GOOGLE_CLIENT_SECRET,
-                "redirect_uris": [GOOGLE_REDIRECT_URI],
-                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                "token_uri": "https://oauth2.googleapis.com/token",
-            }
-        },
-        scopes=GOOGLE_SCOPES,
-        state=state,
-    )
-    flow.redirect_uri = GOOGLE_REDIRECT_URI
+async def auth_callback(request: Request, code: str, state: str):
+    if request.cookies.get("oauth_state") != state or state not in flows:
+        raise HTTPException(400, "Invalid OAuth state")
+    flow = flows.pop(state)
     flow.fetch_token(code=code)
     creds = flow.credentials
-    sessions["token_data"] = {
-        "access_token": creds.token,
-        "refresh_token": creds.refresh_token,
-        "client_id": GOOGLE_CLIENT_ID,
-        "client_secret": GOOGLE_CLIENT_SECRET,
+    sid = secrets.token_urlsafe()
+    sessions[sid] = {
+        "pending": {},
+        "token_data": {
+            "access_token": creds.token,
+            "refresh_token": creds.refresh_token,
+            "client_id": GOOGLE_CLIENT_ID,
+            "client_secret": GOOGLE_CLIENT_SECRET,
+        },
     }
-    return RedirectResponse("http://localhost:3000?auth=success")
+    response = RedirectResponse(FRONTEND_URL + "?auth=success")
+    response.delete_cookie("oauth_state")
+    response.set_cookie(
+        "planner",
+        sid,
+        httponly=True,
+        samesite="lax",
+        secure=FRONTEND_URL.startswith("https"),
+    )
+    return response
+
+
+def session(request: Request):
+    return sessions.get(request.cookies.get("planner"), {})
 
 
 @app.get("/auth/status")
-async def auth_status():
-    return {"authenticated": "token_data" in sessions}
+async def auth_status(request: Request):
+    return {"authenticated": bool(session(request)), "demo": not OPENAI_API_KEY}
 
 
 @app.get("/calendar/today")
-async def calendar_today():
-    token_data = sessions.get("token_data")
-    from datetime import date, datetime, timezone
-    today = date.today()
-    start = datetime(today.year, today.month, today.day, 0, 0, 0).isoformat()
-    end = datetime(today.year, today.month, today.day, 23, 59, 59).isoformat()
-    return await get_calendar_events(start, end, token_data=token_data)
+async def calendar_today(request: Request):
+    start = datetime.now(ZONE).replace(hour=0, minute=0, second=0, microsecond=0)
+    return await get_calendar_events(
+        start.isoformat(),
+        (start + timedelta(days=1)).isoformat(),
+        token_data=session(request).get("token_data"),
+    )
 
 
-#single conversation store, not multi-user safe
-conversation_store: list = []
+@app.post("/calendar/confirm/{proposal_id}")
+async def confirm(request: Request, proposal_id: str, db: Session = Depends(get_db)):
+    current = session(request)
+    async with write_lock:
+        item = current.get("pending", {}).pop(proposal_id, None)
+        if not item:
+            raise HTTPException(409, "Expired or already confirmed proposal")
+        token = current["token_data"]
+        if "event_id" in item:
+            result = await delete_calendar_event(item["event_id"], token)
+        else:
+            candidate = Candidate(**item)
+            error = await check(candidate, token, db, get_calendar_events)
+            if error:
+                raise HTTPException(409, error)
+            fields = candidate.model_dump(exclude={"task_id", "travel_minutes"})
+            for key in ("start_time", "end_time"):
+                fields[key] = instant(fields[key]).astimezone(ZONE).isoformat()
+            result = await create_calendar_event(
+                **fields, request_id=proposal_id, token_data=token
+            )
+        if "error" in result:
+            raise HTTPException(502, result["error"])
+        return result
 
 
 @app.post("/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest, db: Session = Depends(get_db)):
-    token_data = sessions.get("token_data")
-
+async def chat(request: Request, req: ChatRequest, db: Session = Depends(get_db)):
+    current = session(request)
     result = await run_agent(
         user_message=req.message,
-        conversation_history=req.history or conversation_store,
-        token_data=token_data,
+        conversation_history=[msg.model_dump() for msg in req.history],
+        token_data=current.get("token_data"),
         db=db,
     )
-
-    conversation_store.clear()
-    conversation_store.extend(result["updated_history"])
-
+    current["pending"] = result.get("pending", {})
     return ChatResponse(
         message=result["message"],
         tool_calls_made=result["tool_calls_made"],
+        proposals=current["pending"],
     )
 
 
 @app.delete("/chat/history")
-async def clear_history():
-    conversation_store.clear()
+async def clear_history(request: Request):
+    session(request).pop("pending", None)
     return {"cleared": True}
 
 

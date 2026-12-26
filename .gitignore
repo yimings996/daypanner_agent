@@ -16,3 +16,4 @@ eval/results/*.json
 
 # misc
 .DS_Store
+frontend/src/sample.generated.json

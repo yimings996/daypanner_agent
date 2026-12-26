@@ -1,0 +1,30 @@
+services:
+  db:
+    restart: unless-stopped
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: planner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: planner
+    volumes:
+      - planner-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U planner"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  web:
+    restart: unless-stopped
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://planner:${POSTGRES_PASSWORD}@db/planner
+      FRONTEND_URL: http://localhost:8000
+      GOOGLE_REDIRECT_URI: http://localhost:8000/api/auth/callback
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  planner-db:

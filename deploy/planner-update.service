@@ -1,0 +1,9 @@
+[Unit]
+Description=Deploy tested Day Planner main revision
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/planner/update.sh
+TimeoutStartSec=15min
